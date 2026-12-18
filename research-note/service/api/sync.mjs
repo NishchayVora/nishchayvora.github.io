@@ -1,9 +1,11 @@
+import { authorized } from '../lib/auth.mjs';
 import { get, put, list } from '@vercel/blob';
 import { createHash } from 'node:crypto';
 const MAX=2_000_000;
 const headers={'Cache-Control':'no-store','X-Content-Type-Options':'nosniff'};
 const reply=(body,status=200)=>Response.json(body,{status,headers});
-export default async function handler(req){
+async function handler(req){
+  if(!authorized(req))return reply({error:'Authentication required'},401);
   if(!process.env.BLOB_READ_WRITE_TOKEN)return reply({error:'Storage not configured'},503);
   // Same-origin only. Vercel deployment authentication must remain enabled.
   const u=new URL(req.url);
@@ -37,3 +39,6 @@ export default async function handler(req){
     return reply({id},201);
   }catch{return reply({error:'Storage request failed'},503);}
 }
+
+export const GET=handler;
+export const POST=handler;
