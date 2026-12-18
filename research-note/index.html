@@ -135,9 +135,16 @@
       <h1>Research note</h1>
       <button type="button" data-theme-toggle>Dark mode</button>
     </header>
-    <form id="unlock" autocomplete="off" hidden>
+    <form id="unlock" autocomplete="off">
+      <div id="link-entry">
+        <label for="sharing-link">Original private sharing link</label>
+        <input id="sharing-link" type="password" placeholder="Paste your original full link here" autocomplete="off" autocapitalize="off" spellcheck="false">
+        <p style="font-size:.85rem;margin:.5rem 0 1rem">Required once on a new device. Your link contains the encryption key; it is not sent to the server.</p>
+      </div>
+      <div id="link-ready" hidden style="margin-bottom:1rem">Sharing key available. <button id="change-link" type="button" style="padding:.3rem .6rem">Change / forget</button></div>
       <label for="password">Note password</label>
       <input id="password" type="password" autocomplete="off" autocapitalize="off" spellcheck="false" required>
+      <label style="display:flex;align-items:center;gap:.5rem;margin-top:.85rem;font-size:.88rem"><input id="remember-link" type="checkbox" style="width:auto"> Remember sharing key on this trusted device (not the password)</label>
       <button type="submit">Open note</button>
     </form>
     <p id="status" role="status"></p>
@@ -148,15 +155,37 @@
     (() => {
       const form = document.getElementById("unlock");
       const passwordField = document.getElementById("password");
-      const button = form.querySelector("button");
+      const button = form.querySelector('button[type="submit"]');
       const status = document.getElementById("status");
 
-      const accessKey = () => new URLSearchParams(location.hash.slice(1)).get("key") || "";
-
+      const linkField = document.getElementById("sharing-link");
+      const remember = document.getElementById("remember-link");
+      const storageKey = "lss-research-sharing-key-v1";
+      const valid = k => /^[A-Za-z0-9_-]{43}$/.test(k || "");
+      let saved = "";
+      try { saved = localStorage.getItem(storageKey) || ""; } catch {}
+      remember.checked = valid(saved);
+      const fromLink = raw => {
+        raw = raw.trim();
+        if (valid(raw)) return raw;
+        try {
+          const u = new URL(raw);
+          return new URLSearchParams(u.hash.slice(1)).get("key") || "";
+        } catch { return ""; }
+      };
+      const accessKey = () => linkField.value.trim() ? fromLink(linkField.value) : (new URLSearchParams(location.hash.slice(1)).get("key") || saved || "");
       function refreshAccess() {
-        form.hidden = !/^[A-Za-z0-9_-]{43}$/.test(accessKey());
-        status.textContent = form.hidden ? "Open the full sharing link to enter the note." : "";
+        const ready = valid(accessKey());
+        document.getElementById("link-entry").hidden = ready;
+        document.getElementById("link-ready").hidden = !ready;
+        status.textContent = ready ? "" : "Paste the original full sharing link, then enter your note password.";
       }
+      document.getElementById("change-link").addEventListener("click", () => {
+        saved = ""; linkField.value = ""; remember.checked = false;
+        try { localStorage.removeItem(storageKey); } catch {}
+        history.replaceState(null, "", location.pathname + location.search);
+        refreshAccess(); linkField.focus();
+      });
       refreshAccess();
       window.addEventListener("hashchange", refreshAccess);
 
@@ -200,6 +229,7 @@
         }
 
         const key = accessKey();
+        if (!valid(key)) { status.textContent = "The original sharing link is required. Copy it from your previous browser history or chat."; linkField.focus(); return; }
         button.disabled = true;
         status.textContent = "Opening the note…";
         try {
@@ -215,6 +245,9 @@
           } catch (error) {
             console.warn("Workspace unavailable.", error);
           }
+          try { if (remember.checked) localStorage.setItem(storageKey, key); else localStorage.removeItem(storageKey); } catch {}
+          history.replaceState(null, "", location.pathname + location.search + "#" + new URLSearchParams({key}).toString());
+          linkField.value = "";
           passwordField.value = "";
           document.open();
           document.write(html.replace('<html lang="en">', '<html lang="en" data-theme="' + theme + '">'));
