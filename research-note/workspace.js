@@ -95,9 +95,10 @@ export async function mountWorkspace({key,scope}) {
   try{await load();}catch(e){blocked=true;say("Local data could not be opened. Editing disabled to avoid overwriting it.");}
   async function save(next) {
     if(blocked)throw Error("Storage is locked. Export existing data before resetting.");
-    const latest=localStorage.getItem(storage);const merged=merge(latest?await unseal(key,scope,latest):[],next);
-    const raw=await seal(key,scope,merged);if(raw.length>MAX)throw Error("Workspace storage limit reached.");
-    localStorage.setItem(storage,raw);events=merged;
+    const write=async()=>{const latest=localStorage.getItem(storage);const merged=merge(latest?await unseal(key,scope,latest):[],next);
+      const raw=await seal(key,scope,merged);if(raw.length>MAX)throw Error("Workspace storage limit reached.");
+      localStorage.setItem(storage,raw);events=merged;};
+    if(navigator.locks)await navigator.locks.request(storage,write);else await write();
   }
   async function perform(fn){if(busy)return;busy=true;try{await fn();render();}catch(e){say("Not saved: "+e.message);}finally{busy=false;}}
   const record=(type,props)=>({id:crypto.randomUUID(),at:new Date().toISOString(),doc:docId,type,...props});
@@ -112,7 +113,7 @@ export async function mountWorkspace({key,scope}) {
     const title=el("input"),path=el("input");title.placeholder="Document title";path.placeholder="/research-note/documents/example/";
     box.append(label("Title",title),label("Published note path",path),button("Register document",()=>perform(async()=>{
       if(!clean(title.value,200))throw Error("Enter a title (max 200 characters).");
-      const p=safePath(path.value);if(!clean(p,500))throw Error("Path too long.");
+      const p=safePath(path.value);if(!p.startsWith(ROOT+"documents/"))throw Error("Additional notes belong under "+ROOT+"documents/.");if(!clean(p,500))throw Error("Path too long.");
       await save([...events,record("note",{title:title.value.trim(),path:p})]);say("Document registered. It must already be published and encrypted.");
     })));content.append(box);
     const outline=el("div",undefined,"section");outline.append(el("h3","Current document outline"));
@@ -132,7 +133,7 @@ export async function mountWorkspace({key,scope}) {
     if(replyTo)content.append(button("Cancel reply",()=>{replyTo="";render();}));
     content.append(button(replyTo?"Save reply":"Save comment",()=>perform(async()=>{
       if(!clean(name.value,120)||!clean(body.value,10000))throw Error("Enter your name and comment.");
-      const parent=roots.find(e=>e.id===replyTo);const anchor=parent?.anchor||(selected?.anchor||target.value);
+      const parent=roots.find(e=>e.id===replyTo);const anchor=parent?.anchor||target.value;
       await save([...events,record("comment",{author:name.value.trim(),body:body.value.trim(),anchor,quote:parent?"":(selected?.quote||""),thread:parent?.id||""})]);
       selected=null;draft="";replyTo="";say("Saved locally. Export to share.");
     }),"primary"));
