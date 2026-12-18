@@ -4,7 +4,7 @@ const enc = new TextEncoder(), dec = new TextDecoder();
 const MAX = 2_000_000;
 const b64 = a => { let s=""; for(let i=0;i<a.length;i+=8192)s+=String.fromCharCode(...a.subarray(i,i+8192)); return btoa(s); };
 const bytes = s => Uint8Array.from(atob(s),c=>c.charCodeAt(0));
-const safePath = p => { const u=new URL(p,location.origin); if(u.origin!==location.origin || !u.pathname.startsWith(ROOT) || u.search || u.hash) throw Error("Use a note path under "+ROOT+" with no query or fragment."); return u.pathname.replace(/index\.html$/,"").replace(/\/$/,"")+"/"; };
+const safePath = p => { const u=new URL(p,location.origin); if(u.pathname===ROOT.slice(0,-1))u.pathname=ROOT; if(u.origin!==location.origin || !u.pathname.startsWith(ROOT) || u.search || u.hash) throw Error("Use a note path under "+ROOT+" with no query or fragment."); return u.pathname.replace(/index\.html$/,"").replace(/\/$/,"")+"/"; };
 const docId = safePath(location.pathname);
 const clean = (s,n) => typeof s==="string" && s.length<=n && s.trim().length>0;
 const valid = e => e && clean(e.id,100) && clean(e.at,50) && clean(e.doc,500) && (
