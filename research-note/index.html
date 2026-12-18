@@ -207,10 +207,23 @@
           const html = await decryptNote(key, passwordField.value.trim(), payload);
           if (key !== accessKey()) return;
           const theme = document.documentElement.dataset.theme === "dark" ? "dark" : "light";
+          // Optional workspace: failure must never prevent access to the original note.
+          let workspace = null, credentials = null;
+          try {
+            workspace = await import("/research-note/workspace.js");
+            credentials = await workspace.workspaceCredentials(key, passwordField.value.trim());
+          } catch (error) {
+            console.warn("Workspace unavailable.", error);
+          }
           passwordField.value = "";
           document.open();
           document.write(html.replace('<html lang="en">', '<html lang="en" data-theme="' + theme + '">'));
           document.close();
+          if (workspace && credentials) {
+            const start = () => workspace.mountWorkspace(credentials).catch(error => console.warn("Workspace unavailable.", error));
+            if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", start, {once:true});
+            else start();
+          }
         } catch {
           status.textContent = "Check the sharing link and password, then try again.";
           passwordField.focus();
