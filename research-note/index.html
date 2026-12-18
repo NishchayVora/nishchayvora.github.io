@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="robots" content="noindex, nofollow">
   <meta name="referrer" content="no-referrer">
-  <title>Research note</title>
+  <title>LSS Research Notes</title>
   <script>(() => {
   const root = document.documentElement;
   const preference = "ldp-lss-research-note-theme";
@@ -132,20 +132,13 @@
 <body>
   <main>
     <header>
-      <h1>Research note</h1>
+      <h1>LSS Research Notes</h1>
       <button type="button" data-theme-toggle>Dark mode</button>
     </header>
     <form id="unlock" autocomplete="off">
-      <div id="link-entry">
-        <label for="sharing-link">Original private sharing link</label>
-        <input id="sharing-link" type="password" placeholder="Paste your original full link here" autocomplete="off" autocapitalize="off" spellcheck="false">
-        <p style="font-size:.85rem;margin:.5rem 0 1rem">Required once on a new device. Your link contains the encryption key; it is not sent to the server.</p>
-      </div>
-      <div id="link-ready" hidden style="margin-bottom:1rem">Sharing key available. <button id="change-link" type="button" style="padding:.3rem .6rem">Change / forget</button></div>
-      <label for="password">Note password</label>
-      <input id="password" type="password" autocomplete="off" autocapitalize="off" spellcheck="false" required>
-      <label style="display:flex;align-items:center;gap:.5rem;margin-top:.85rem;font-size:.88rem"><input id="remember-link" type="checkbox" style="width:auto"> Remember sharing key on this trusted device (not the password)</label>
-      <button type="submit">Open note</button>
+      <label for="password">Research password</label>
+      <input id="password" type="password" autocomplete="current-password" autocapitalize="off" spellcheck="false" required>
+      <button type="submit">Open research notes</button>
     </form>
     <p id="status" role="status"></p>
     <noscript>Enable JavaScript to open this encrypted note.</noscript>
@@ -157,37 +150,6 @@
       const passwordField = document.getElementById("password");
       const button = form.querySelector('button[type="submit"]');
       const status = document.getElementById("status");
-
-      const linkField = document.getElementById("sharing-link");
-      const remember = document.getElementById("remember-link");
-      const storageKey = "lss-research-sharing-key-v1";
-      const valid = k => /^[A-Za-z0-9_-]{43}$/.test(k || "");
-      let saved = "";
-      try { saved = localStorage.getItem(storageKey) || ""; } catch {}
-      remember.checked = valid(saved);
-      const fromLink = raw => {
-        raw = raw.trim();
-        if (valid(raw)) return raw;
-        try {
-          const u = new URL(raw);
-          return new URLSearchParams(u.hash.slice(1)).get("key") || "";
-        } catch { return ""; }
-      };
-      const accessKey = () => linkField.value.trim() ? fromLink(linkField.value) : (new URLSearchParams(location.hash.slice(1)).get("key") || saved || "");
-      function refreshAccess() {
-        const ready = valid(accessKey());
-        document.getElementById("link-entry").hidden = ready;
-        document.getElementById("link-ready").hidden = !ready;
-        status.textContent = ready ? "" : "Paste the original full sharing link, then enter your note password.";
-      }
-      document.getElementById("change-link").addEventListener("click", () => {
-        saved = ""; linkField.value = ""; remember.checked = false;
-        try { localStorage.removeItem(storageKey); } catch {}
-        history.replaceState(null, "", location.pathname + location.search);
-        refreshAccess(); linkField.focus();
-      });
-      refreshAccess();
-      window.addEventListener("hashchange", refreshAccess);
 
       function decodeBase64(value) {
         return Uint8Array.from(atob(value), character => character.charCodeAt(0));
@@ -228,26 +190,34 @@
           return;
         }
 
-        const key = accessKey();
-        if (!valid(key)) { status.textContent = "The original sharing link is required. Copy it from your previous browser history or chat."; linkField.focus(); return; }
         button.disabled = true;
-        status.textContent = "Opening the note…";
+        status.textContent = "Opening the notes…";
         try {
+          const password = passwordField.value.trim();
+          const response = await fetch("/api/login", {
+            method:"POST", credentials:"same-origin", cache:"no-store",
+            headers:{"Content-Type":"application/json"},
+            body:JSON.stringify({password})
+          });
+          if (response.status === 401) throw new Error("Incorrect password or hosting authentication required.");
+          if (!response.ok) throw new Error("Login service unavailable. Please try again.");
+          const {key} = await response.json();
+          if (!/^[A-Za-z0-9_-]{43}$/.test(key || "")) throw new Error("Login response was invalid.");
           const payload = JSON.parse(document.getElementById("encrypted-note").textContent);
-          const html = await decryptNote(key, passwordField.value.trim(), payload);
-          if (key !== accessKey()) return;
+          const html = await decryptNote(key, password, payload);
           const theme = document.documentElement.dataset.theme === "dark" ? "dark" : "light";
           // Optional workspace: failure must never prevent access to the original note.
           let workspace = null, credentials = null;
           try {
             workspace = await import("/research-note/workspace.js");
-            credentials = await workspace.workspaceCredentials(key, passwordField.value.trim());
+            credentials = await workspace.workspaceCredentials(key, password);
           } catch (error) {
             console.warn("Workspace unavailable.", error);
           }
-          try { if (remember.checked) localStorage.setItem(storageKey, key); else localStorage.removeItem(storageKey); } catch {}
-          history.replaceState(null, "", location.pathname + location.search + "#" + new URLSearchParams({key}).toString());
-          linkField.value = "";
+          try { localStorage.removeItem("lss-research-sharing-key-v1"); } catch {}
+          const params = new URLSearchParams(location.hash.slice(1));
+          params.delete("key");
+          history.replaceState(null, "", location.pathname + location.search + (params.size ? "#" + params.toString() : ""));
           passwordField.value = "";
           document.open();
           document.write(html.replace('<html lang="en">', '<html lang="en" data-theme="' + theme + '">'));
@@ -257,8 +227,8 @@
             if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", start, {once:true});
             else start();
           }
-        } catch {
-          status.textContent = "Check the sharing link and password, then try again.";
+        } catch (error) {
+          status.textContent = error.message || "Could not open the research notes.";
           passwordField.focus();
           passwordField.select();
         } finally {
