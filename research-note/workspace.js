@@ -62,10 +62,13 @@ export async function mountWorkspace({key,scope}) {
   const header=el("div",undefined,"row spread");header.append(el("h2","Research workspace"));
   const close=button("Close",()=>{panel.hidden=true;launch.hidden=false;launch.focus();launch.setAttribute("aria-expanded","false");});header.append(close);panel.append(header);
   const tabs=el("div",undefined,"row");const content=el("div");const status=el("div",undefined,"status");status.setAttribute("role","status");
-  panel.append(el("p","Prototype · encrypted local storage · no live sync","muted"),tabs,status,content);sh.append(launch,panel);
+  panel.append(el("p","Encrypted workspace · local and optional cloud storage","muted"),tabs,status,content);sh.append(launch,panel);
   const theme=()=>host.toggleAttribute("dark",document.documentElement.dataset.theme==="dark"||(!document.documentElement.dataset.theme&&matchMedia("(prefers-color-scheme: dark)").matches));
   theme();new MutationObserver(theme).observe(document.documentElement,{attributes:true,attributeFilter:["data-theme","class"]});document.addEventListener("note-theme-change",theme);
   let mode="documents",events=[],blocked=false,busy=false,selected=null,replyTo="";
+  const syncEnabled=location.hostname.endsWith(".vercel.app");
+  let synced=new Set(),syncBusy=false,syncText="Not connected",lastPull=0;
+  const seenBundles=new Set();
   let author="",draft="";
   const storage="research-workspace-v1:"+scope;
   const say=s=>{status.textContent=s;};
@@ -100,7 +103,20 @@ export async function mountWorkspace({key,scope}) {
       localStorage.setItem(storage,raw);events=merged;};
     if(navigator.locks)await navigator.locks.request(storage,write);else await write();
   }
-  async function perform(fn){if(busy)return;busy=true;try{await fn();render();}catch(e){say("Not saved: "+e.message);}finally{busy=false;}}
+  async function sync(){
+    if(!syncEnabled||syncBusy||blocked||document.visibilityState==="hidden")return;
+    syncBusy=true;try{
+      const opts={credentials:"same-origin",cache:"no-store",headers:{"x-workspace-scope":scope}};
+      const request=async(url,extra={})=>{const r=await fetch(url,{...opts,...extra,headers:{...opts.headers,...extra.headers}});if(!r.ok||!r.headers.get("content-type")?.includes("application/json"))throw Error("Cloud unavailable or login required");return r;};
+      let cursor=null;const remote=[],pulled=[];
+      do{const page=await (await request("/api/sync"+(cursor?"?cursor="+encodeURIComponent(cursor):""))).json();if(!Array.isArray(page.ids))throw Error("Invalid cloud index");for(const id of page.ids){if(seenBundles.has(id))continue;const raw=await (await request("/api/sync?id="+encodeURIComponent(id))).text();const batch=await unseal(key,scope,raw);remote.push(...batch);pulled.push(id);}cursor=page.cursor;}while(cursor);
+      if(remote.length)await save(merge(events,remote));pulled.forEach(id=>seenBundles.add(id));remote.forEach(e=>synced.add(e.id));
+      const pending=events.filter(e=>!synced.has(e.id));
+      if(pending.length){const raw=await seal(key,scope,pending);const result=await (await request("/api/sync",{method:"POST",headers:{"content-type":"application/json"},body:raw})).json();if(!result.id)throw Error("Upload not confirmed");pending.forEach(e=>synced.add(e.id));seenBundles.add(result.id);}
+      lastPull=Date.now();syncText="Cloud synced "+new Date(lastPull).toLocaleTimeString();if(remote.length&&!panel.hidden&&!busy)render();
+    }catch(e){syncText="Cloud not synced — local copy retained";}finally{syncBusy=false;const indicator=sh.querySelector("[data-sync]");if(indicator)indicator.textContent=syncText;}
+  }
+  async function perform(fn){if(busy)return;busy=true;try{await fn();render();void sync();}catch(e){say("Not saved: "+e.message);}finally{busy=false;}}
   const record=(type,props)=>({id:crypto.randomUUID(),at:new Date().toISOString(),doc:docId,type,...props});
   const tab=(name,title)=>button(title,()=>{mode=name;render();});
   const navTo=path=>{const u=new URL(path,location.origin);const k=new URLSearchParams(location.hash.slice(1)).get("key");if(k)u.hash=new URLSearchParams({key:k}).toString();location.assign(u.href);};
@@ -135,7 +151,7 @@ export async function mountWorkspace({key,scope}) {
       if(!clean(name.value,120)||!clean(body.value,10000))throw Error("Enter your name and comment.");
       const parent=roots.find(e=>e.id===replyTo);const anchor=parent?.anchor||target.value;
       await save([...events,record("comment",{author:name.value.trim(),body:body.value.trim(),anchor,quote:parent?"":(selected?.quote||""),thread:parent?.id||""})]);
-      selected=null;draft="";replyTo="";say("Saved locally. Export to share.");
+      selected=null;draft="";replyTo="";say("Saved locally; cloud sync when available.");
     }),"primary"));
     for(const root of roots){
       const thread=el("article",undefined,"thread");
@@ -152,7 +168,7 @@ export async function mountWorkspace({key,scope}) {
     if(!roots.length)content.append(el("p","No comments yet.","muted"));
   }
   function renderTransfer(){
-    content.append(el("h3","Encrypted exchange"),el("p","Export a bundle and send it directly to your collaborator. Import merges records by ID; it does not overwrite your notes. Both people need the same workspace credentials. This is manual exchange, not synchronized collaboration.","muted"));
+    content.append(el("h3","Encrypted exchange"),el("p","Export a bundle and send it directly to your collaborator. Import merges records by ID; it does not overwrite your notes. Both people need the same workspace credentials. Manual exchange works even without cloud sync.","muted"));
     content.append(button("Export encrypted bundle",()=>perform(async()=>{
       if(blocked)throw Error("Local storage cannot be decrypted.");
       const raw=await seal(key,scope,events);const url=URL.createObjectURL(new Blob([raw],{type:"application/json"}));
@@ -163,9 +179,9 @@ export async function mountWorkspace({key,scope}) {
       const f=input.files[0];if(!f||f.size>MAX)throw Error("Choose a bundle below 2 MB.");
       const imported=await unseal(key,scope,await f.text());await save(merge(events,imported));say("Bundle merged into encrypted local storage.");
     }));
-    content.append(el("p","No account authentication, server storage, automatic backup or live synchronization is active.","muted"));
+    content.append(el("p","Cloud sync is available only on the protected Vercel deployment. Local copies and encrypted export remain available. Author labels are not verified identities.","muted"));
   }
-  function render(){launch.setAttribute("aria-expanded",String(!panel.hidden));tabs.replaceChildren(tab("documents","Documents"),tab("comments","Comments"),tab("transfer","Exchange"));content.replaceChildren();if(mode==="documents")renderDocuments();else if(mode==="comments")renderComments();else renderTransfer();}
+  function render(){launch.setAttribute("aria-expanded",String(!panel.hidden));tabs.replaceChildren(tab("documents","Documents"),tab("comments","Comments"),tab("transfer","Exchange"));content.replaceChildren();const indicator=el("p",syncEnabled?syncText:"Local only on this host","muted");indicator.dataset.sync="true";content.append(indicator);if(syncEnabled)content.append(button("Sync now",()=>void sync()));if(mode==="documents")renderDocuments();else if(mode==="comments")renderComments();else renderTransfer();}
   window.addEventListener("storage",e=>{if(e.key===storage&&!busy&&!blocked)perform(async()=>{await load();say("Local workspace refreshed.");});});
-  render();
+  render();if(syncEnabled){void sync();setInterval(()=>void sync(),30000);document.addEventListener("visibilitychange",()=>void sync());}
 }
